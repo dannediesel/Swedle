@@ -7,6 +7,7 @@ import type { LoginResponse, User } from "../types/auth";
 export function registerUser(username: string, email: string, password: string) {
   return apiRequest<User>("/api/auth/register", {
     method: "POST",
+    signal: AbortSignal.timeout(75_000),
     body: JSON.stringify({ username, email, password }),
   });
 }
@@ -14,10 +15,11 @@ export function registerUser(username: string, email: string, password: string) 
 export function loginUser(email: string, password: string) {
   return apiRequest<LoginResponse>("/api/auth/login", {
     method: "POST",
+    signal: AbortSignal.timeout(75_000),
     body: JSON.stringify({ email, password }),
   });
 }
 
-export function getCurrentUser() {
-  return apiRequest<User>("/api/auth/me");
+export function getCurrentUser(signal?: AbortSignal) {
+  return apiRequest<User>("/api/auth/me", { signal });
 }

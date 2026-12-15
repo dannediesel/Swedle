@@ -1,40 +1,37 @@
-// Base address for the Express backend.
-// Vercel injects VITE_API_BASE_URL at build time; local development falls back to localhost.
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000";
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000"
+).replace(/\/+$/, "");
 
-// Shared helper for calling the backend.
-// T describes the response type the caller expects back from the API.
+// Only trust errors that came back in the API's JSON format. A proxy may
+// answer with its own HTML error page while the server is waking up.
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  // The login flow stores the JWT in localStorage.
-  // If a token exists, protected backend routes can verify it through the Authorization header.
   const token = localStorage.getItem("token");
-
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      // Most requests in this app send or receive JSON.
-      "Content-Type": "application/json",
-
-      // Add Authorization only when the user is logged in.
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-
-      // Let individual requests override or add headers if needed.
-      ...options.headers,
-    },
-  });
-
-  // The backend returns JSON for both successful responses and error responses.
-  const data = await response.json();
-
-  // Convert non-2xx HTTP responses into thrown errors so UI code can handle them in catch blocks.
-  if (!response.ok) {
-    throw new Error(data.error || "API request failed");
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
-
-  // Cast the parsed JSON to the expected response type.
-  return data;
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  const data = await response.json();
+  if (!response.ok) {
+    if (typeof data?.error === "string") {
+      throw new ApiError(response.status, data.error);
+    }
+    throw new Error("Ogiltigt svar från servern.");
+  }
+  return data as T;
 }
