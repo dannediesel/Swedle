@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
+import { ApiError } from "../api/client";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
 
@@ -17,19 +18,28 @@ export default function LoginPage() {
 
   // Error text shown when the backend rejects the login request.
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     // Prevent the browser from doing a full page reload when the form is submitted.
     event.preventDefault();
+    if (pending) return;
 
     try {
+      setPending(true);
       setError("");
       await login(email, password);
 
       // After a successful login, return the user to the main game page.
       navigate("/");
-    } catch {
-      setError("Kunde inte logga in. Kontrollera din e-postadress och lösenord.");
+    } catch (error) {
+      setError(
+        error instanceof ApiError && [400, 401].includes(error.status)
+          ? "Kontrollera din e-postadress och ditt lösenord."
+          : "Kunde inte nå servern. Vänta en stund och försök igen."
+      );
+    } finally {
+      setPending(false);
     }
   }
 
@@ -39,8 +49,11 @@ export default function LoginPage() {
       <p className="hero-copy">Fortsätt jakten på dagens svenska landslagsspelare.</p>
 
       <form className="auth-form" onSubmit={handleSubmit}>
-        <label className="field-label">E-postadress</label>
+        <label className="field-label" htmlFor="email">E-postadress</label>
         <input
+          id="email"
+          autoComplete="username"
+          required
           // Controlled input: React state is the source of truth for the email value.
           value={email}
           onChange={(event) => setEmail(event.target.value)}
@@ -48,8 +61,11 @@ export default function LoginPage() {
           className="input"
         />
 
-        <label className="field-label">Lösenord</label>
+        <label className="field-label" htmlFor="password">Lösenord</label>
         <input
+          id="password"
+          autoComplete="current-password"
+          required
           // Controlled input: React state is updated on every password change.
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -57,10 +73,15 @@ export default function LoginPage() {
           className="input"
         />
 
-        {error && <p className="error-message">{error}</p>}
+        {error && <p role="alert" className="error-message">{error}</p>}
 
         {/* Submitting the form triggers handleSubmit above. */}
-        <button className="button" type="submit">Logga in</button>
+        <button className="button" type="submit" disabled={pending}>
+          {pending ? "Loggar in…" : "Logga in"}
+        </button>
+        {pending && (
+          <p role="status">Första anslutningen kan ta upp till en minut. Vänta kvar på sidan.</p>
+        )}
       </form>
 
       <p className="auth-footer">

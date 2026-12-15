@@ -685,12 +685,12 @@ export default function GamePage() {
           <span className="eyebrow">KANNA PÅ, KANNA PÅ!</span>
           <h1 className="hero-title">Swedle</h1>
           <p className="hero-copy">
-            Gissa den gömda svenska landsslagspelaren!
+            Gissa vilken svensk landslagsspelare vi söker!
           </p>
 
           {!user && (
             <p className="notice">
-              Du måste <Link to="/login">logga in</Link> för att spela.
+              <Link to="/login">Logga in</Link> eller <Link to="/register">skapa ett konto</Link> för att spela.
             </p>
           )}
 
