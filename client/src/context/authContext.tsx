@@ -1,68 +1,122 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { User } from "../types/auth";
 import { getCurrentUser, loginUser } from "../api/authApi";
+import { API_BASE_URL, ApiError } from "../api/client";
 import { AuthContext } from "./authContextCore";
 
-type AuthProviderProps = {
-  children: ReactNode;
-};
+type SessionState = "checking" | "slow" | "unavailable" | "ready";
 
-// AuthProvider wraps the app and stores the current login state.
-// Components inside it can call useAuth() to access user, login, logout, and refreshUser.
-export function AuthProvider({ children }: AuthProviderProps) {
-  // null means no user is currently logged in.
+export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [state, setState] = useState<SessionState>(() =>
+    localStorage.getItem("token") ? "checking" : "ready"
+  );
+  const pending = useRef<AbortController | null>(null);
 
-  // Used while checking whether an already-saved token still belongs to a valid user.
-  const [isLoading, setIsLoading] = useState(true);
-
-  // Re-check the logged-in user from the backend.
-  // This is useful on page reload, because React state disappears but localStorage remains.
-  async function refreshUser() {
+  const refreshUser = useCallback(async () => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
     const token = localStorage.getItem("token");
 
-    // No token means the frontend has no saved login session.
     if (!token) {
       setUser(null);
-      setIsLoading(false);
+      setState("ready");
+      // Guests can browse right away. Wake the API once while they read
+      // the rules, without sending credentials or polling in the background.
+      void fetch(`${API_BASE_URL}/`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+        cache: "no-store",
+        credentials: "omit",
+      }).catch(() => undefined);
       return;
     }
 
+    setState("checking");
+    const slow = window.setTimeout(() => setState("slow"), 2500);
+    const clearSlow = () => window.clearTimeout(slow);
+    signal.addEventListener("abort", clearSlow, { once: true });
     try {
-      // /api/auth/me verifies the token and returns the current user's profile.
-      const currentUser = await getCurrentUser();
-      setUser(currentUser);
-    } catch {
-      // If the token is expired or invalid, remove it and treat the user as logged out.
-      localStorage.removeItem("token");
-      setUser(null);
+      // Retry the read-only session check, never a guess or form submission.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const current = await getCurrentUser(
+            AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+          );
+          if (signal.aborted) return;
+          if (!current?.id) throw new Error("Invalid profile response");
+          setUser(current);
+          setState("ready");
+          return;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof ApiError && [401, 404].includes(error.status)) {
+            if (localStorage.getItem("token") === token) {
+              localStorage.removeItem("token");
+            }
+            setUser(null);
+            setState("ready");
+            return;
+          }
+          if (attempt === 2 || (error instanceof ApiError && error.status < 500)) {
+            setState("unavailable");
+            return;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 1500 * (attempt + 1)));
+          if (signal.aborted) return;
+        }
+      }
     } finally {
-      setIsLoading(false);
+      clearSlow();
+      signal.removeEventListener("abort", clearSlow);
     }
-  }
-
-  // Log in through the backend, store the returned JWT, and update context state.
-  async function login(email: string, password: string) {
-    const result = await loginUser(email, password);
-    localStorage.setItem("token", result.token);
-    setUser(result.user);
-  }
-
-  // Logging out is client-side for now: remove the token and clear the user state.
-  function logout() {
-    localStorage.removeItem("token");
-    setUser(null);
-  }
-
-  // Run once when the provider mounts so a page refresh keeps the user logged in.
-  useEffect(() => {
-    refreshUser();
   }, []);
 
-  // Make auth state and auth actions available to the rest of the React app.
+  useEffect(() => {
+    void refreshUser();
+    return () => pending.current?.abort();
+  }, [refreshUser]);
+
+  async function login(email: string, password: string) {
+    const result = await loginUser(email, password);
+    pending.current?.abort();
+    localStorage.setItem("token", result.token);
+    setUser(result.user);
+    setState("ready");
+  }
+
+  function logout() {
+    pending.current?.abort();
+    localStorage.removeItem("token");
+    setUser(null);
+    setState("ready");
+  }
+
+  if (state !== "ready") {
+    return (
+      <main className="auth-card">
+        <h1>Swedle</h1>
+        {state === "unavailable" ? (
+          <>
+            <p role="alert">Det gick inte att nå servern. Din inloggning finns kvar.</p>
+            <button className="button" onClick={() => void refreshUser()}>Försök igen</button>{" "}
+            <button className="button button-secondary" onClick={logout}>Logga ut</button>
+          </>
+        ) : (
+          <p role="status" aria-live="polite">
+            {state === "slow"
+              ? "Servern startar. Det kan ta en minut. Du behöver inte ladda om sidan."
+              : "Hämtar din profil…"}
+          </p>
+        )}
+      </main>
+    );
+  }
+
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, isLoading: false, login, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
